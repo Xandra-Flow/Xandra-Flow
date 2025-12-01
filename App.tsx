@@ -33,7 +33,7 @@ import { initialCourses, initialTrainingModules } from './data/training';
 import { initialRolePermissions } from './data/permissions';
 import { initialDiscussionThreads, initialStudyGroups } from './data/social';
 import { templates as initialTemplates } from './data/templates';
-import type { User, Prospect, Deal, ProspectList, Workflow, Product, Course, TrainingModule, DiscussionThread, StudyGroup, Template, View, AIProvider, ApiKeys, RolePermissions, CertificateSettings, EmailSignature, SystemSettings, Campaign, ProfileUpdateRequest, UserRole } from './types';
+import type { User, Prospect, Deal, ProspectList, Workflow, Product, Course, TrainingModule, DiscussionThread, StudyGroup, Template, View, RolePermissions, CertificateSettings, EmailSignature, SystemSettings, Campaign, ProfileUpdateRequest, UserRole } from './types';
 import { useToasts } from './contexts/ToastContext';
 import { Loader2 } from 'lucide-react';
 
@@ -75,8 +75,6 @@ const AppContent: React.FC = () => {
     const [templates, setTemplates] = useState<Template[]>(initialTemplates);
     
     // Settings State
-    const [aiProvider, setAiProvider] = useState<AIProvider>('gemini');
-    const [apiKeys, setApiKeys] = useState<ApiKeys>({});
     const [rolePermissions, setRolePermissions] = useState<RolePermissions>(initialRolePermissions);
     const [certificateSettings, setCertificateSettings] = useState<CertificateSettings>({
         proctorName: 'Director of Sales',
@@ -224,7 +222,6 @@ const AppContent: React.FC = () => {
             if (loadedModules) setTrainingModules(loadedModules);
             else setTrainingModules(initialTrainingModules);
 
-            setApiKeys(safeJSONParse('apiKeys', {}));
             setCertificateSettings(safeJSONParse('certificateSettings', {
                 proctorName: 'Director of Sales',
                 organizationName: 'Sales Organization',
@@ -237,9 +234,6 @@ const AppContent: React.FC = () => {
                 logoSize: 'medium',
                 signatureUrl: null
             }));
-
-            const activeProvider = localStorage.getItem('activeAIProvider');
-            if (activeProvider) setAiProvider(activeProvider as AIProvider);
 
         } catch (error) {
             console.error("Failed to load data:", error);
@@ -406,7 +400,7 @@ const AppContent: React.FC = () => {
                 }} onUpdateTrainingProgress={handleUpdateTrainingProgress} users={users} setUsers={setUsers} discussionThreads={discussionThreads} setDiscussionThreads={setDiscussionThreads} studyGroups={studyGroups} setStudyGroups={setStudyGroups} certificateSettings={certificateSettings} setCertificateSettings={setCertificateSettings} />}
                 {activeView === 'AI Generator' && <AIGenerator />}
                 {activeView === 'Integrations' && <Integrations connectedIntegrations={connectedIntegrations} onToggleIntegration={(name, isConnected) => { const next = new Set(connectedIntegrations); if(isConnected) next.add(name.toLowerCase()); else next.delete(name.toLowerCase()); setConnectedIntegrations(next); }} />}
-                {activeView === 'Settings' && <Settings users={users} setUsers={setUsers} aiProvider={aiProvider} setAiProvider={setAiProvider} currentUser={currentUser} setCurrentUser={setCurrentUser} onInviteUser={handleInviteUser} onDeleteUser={handleDeleteUser} apiKeys={apiKeys} setApiKeys={setApiKeys} rolePermissions={rolePermissions} setRolePermissions={setRolePermissions} onLogout={handleLogout} certificateSettings={certificateSettings} setCertificateSettings={setCertificateSettings} isDbConnected={true} emailSignatures={emailSignatures} setEmailSignatures={setEmailSignatures} systemSettings={systemSettings} setSystemSettings={setSystemSettings} profileRequests={profileRequests} onRequestUpdate={handleRequestUpdate} onApproveRequest={handleApproveRequest} onRejectRequest={handleRejectRequest} />}
+                {activeView === 'Settings' && <Settings users={users} setUsers={setUsers} currentUser={currentUser} setCurrentUser={setCurrentUser} onInviteUser={handleInviteUser} onDeleteUser={handleDeleteUser} rolePermissions={rolePermissions} setRolePermissions={setRolePermissions} onLogout={handleLogout} certificateSettings={certificateSettings} setCertificateSettings={setCertificateSettings} isDbConnected={true} emailSignatures={emailSignatures} setEmailSignatures={setEmailSignatures} systemSettings={systemSettings} setSystemSettings={setSystemSettings} profileRequests={profileRequests} onRequestUpdate={handleRequestUpdate} onApproveRequest={handleApproveRequest} onRejectRequest={handleRejectRequest} />}
             </Layout>
         </PermissionContext.Provider>
     );

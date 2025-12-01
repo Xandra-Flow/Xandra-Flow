@@ -5,49 +5,62 @@ import type { Prospect, Template, ResearchResult, Deal, ChannelType, AIProvider 
 // --- CONFIGURATION ---
 
 const getActiveProvider = (): AIProvider => {
-    return (localStorage.getItem('activeAIProvider') as AIProvider) || 'gemini';
+    try {
+        const stored = localStorage.getItem('xf_provider') as AIProvider;
+        if (stored) return stored;
+    } catch (e) {
+        // Fallback
+    }
+    return 'gemini';
 };
 
 const getApiKey = (provider: AIProvider): string | null => {
-    // 1. Check process.env
-    if (process.env.API_KEY && provider === 'gemini') return process.env.API_KEY;
+    // Strictly enforcing env var usage for Gemini
+    if (provider === 'gemini') {
+        return process.env.API_KEY || null;
+    }
     
-    // 2. Check localStorage
-    const storedKeys = localStorage.getItem('apiKeys');
-    if (storedKeys) {
-        try {
-            const parsed = JSON.parse(storedKeys);
-            return parsed[provider] || null;
-        } catch (e) {
-            return null;
+    // For other providers, retrieve from local storage (user configured in settings)
+    try {
+        const keysStr = localStorage.getItem('xf_api_keys');
+        if (keysStr) {
+            const keys = JSON.parse(keysStr);
+            if (provider === 'custom') return keys.customConfig?.apiKey || null;
+            return keys[provider] || null;
         }
+    } catch (e) {
+        console.error("Error retrieving API key for", provider, e);
     }
     return null;
 };
 
 const getModelName = (provider: AIProvider): string => {
-    const storedKeys = localStorage.getItem('apiKeys');
-    let customModel = '';
-    if (storedKeys) {
+    if (provider === 'gemini') return 'gemini-2.5-flash';
+    if (provider === 'glm') {
         try {
-            const parsed = JSON.parse(storedKeys);
-            if (parsed.models && parsed.models[provider]) {
-                customModel = parsed.models[provider];
-            }
-        } catch (e) {}
+            const keys = JSON.parse(localStorage.getItem('xf_api_keys') || '{}');
+            return keys?.models?.glm || 'glm-4';
+        } catch (e) { return 'glm-4'; }
     }
-
-    if (customModel) return customModel;
-
-    switch (provider) {
-        case 'gemini': return 'gemini-2.5-flash';
-        case 'openai': return 'gpt-4-turbo';
-        case 'anthropic': return 'claude-3-sonnet-20240229';
-        case 'glm': return 'glm-4-flash'; // Default to free tier if not specified
-        case 'mistral': return 'mistral-large-latest';
-        case 'grok': return 'grok-beta';
-        default: return '';
+    if (provider === 'openai') {
+        try {
+            const keys = JSON.parse(localStorage.getItem('xf_api_keys') || '{}');
+            return keys?.models?.openai || 'gpt-4o';
+        } catch (e) { return 'gpt-4o'; }
     }
+    if (provider === 'anthropic') {
+        try {
+            const keys = JSON.parse(localStorage.getItem('xf_api_keys') || '{}');
+            return keys?.models?.anthropic || 'claude-3-5-sonnet-20240620';
+        } catch (e) { return 'claude-3-5-sonnet-20240620'; }
+    }
+    if (provider === 'custom') {
+        try {
+            const keys = JSON.parse(localStorage.getItem('xf_api_keys') || '{}');
+            return keys?.customConfig?.modelName || 'gpt-3.5-turbo';
+        } catch (e) { return 'gpt-3.5-turbo'; }
+    }
+    return 'mock-model';
 };
 
 // --- PROVIDER HANDLERS ---
@@ -55,7 +68,7 @@ const getModelName = (provider: AIProvider): string => {
 // 1. Google Gemini SDK Handler
 const callGemini = async (prompt: string, schema?: any, tools?: any) => {
     const apiKey = getApiKey('gemini');
-    if (!apiKey) throw new Error("Gemini API key not configured.");
+    if (!apiKey) throw new Error("Gemini API key not configured. Ensure process.env.API_KEY is set.");
     
     const ai = new GoogleGenAI({ apiKey });
     const modelName = getModelName('gemini');
@@ -66,7 +79,6 @@ const callGemini = async (prompt: string, schema?: any, tools?: any) => {
         config.responseSchema = schema;
     }
     if (tools) {
-        // Only add tools if supported by model/SDK version
         config.tools = tools;
     }
 
@@ -83,71 +95,98 @@ const callGemini = async (prompt: string, schema?: any, tools?: any) => {
     };
 };
 
-// 2. Generic OpenAI-Compatible Handler (GLM, OpenAI, Grok, Mistral, etc.)
-const callOpenAICompatible = async (provider: AIProvider, prompt: string, schema?: any) => {
-    const apiKey = getApiKey(provider);
-    if (!apiKey) throw new Error(`${provider.toUpperCase()} API key not configured.`);
-    
-    const modelName = getModelName(provider);
-    let baseUrl = '';
-    
-    switch (provider) {
-        case 'openai': baseUrl = 'https://api.openai.com/v1/chat/completions'; break;
-        case 'glm': baseUrl = 'https://open.bigmodel.cn/api/paas/v4/chat/completions'; break;
-        case 'grok': baseUrl = 'https://api.x.ai/v1/chat/completions'; break; // Assuming standard endpoint
-        case 'mistral': baseUrl = 'https://api.mistral.ai/v1/chat/completions'; break;
-        case 'custom': 
-             const storedKeys = localStorage.getItem('apiKeys');
-             if(storedKeys) {
-                 const parsed = JSON.parse(storedKeys);
-                 if(parsed.customConfig) {
-                     baseUrl = parsed.customConfig.baseUrl;
-                     // Note: Custom config might have its own key in the object, usually handled by specific logic or reuse
-                 }
-             }
-             if(!baseUrl) throw new Error("Custom endpoint URL not configured.");
-             break;
-    }
-
-    const headers = {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`
-    };
-
+// 2. Generic Fetch for OpenAI / Anthropic / GLM / Custom
+const callOpenAICompatible = async (baseUrl: string, apiKey: string, model: string, prompt: string, schema?: any) => {
+    // Basic formatting for chat completions
     const body: any = {
-        model: modelName,
-        messages: [{ role: 'user', content: prompt }],
-        temperature: 0.7
+        model: model,
+        messages: [{ role: 'user', content: prompt }]
     };
 
-    // If JSON schema is requested, prompt engineering is usually required for non-Gemini models
-    // or use response_format if supported (OpenAI specific).
-    // For generic compatibility, we append instruction to the prompt.
     if (schema) {
-        body.messages[0].content += `\n\nRETURN JSON ONLY based on this schema structure: ${JSON.stringify(schema)}`;
-        if (provider === 'openai') {
-            body.response_format = { type: "json_object" };
+        // Simple JSON instruction for generic providers
+        body.messages[0].content += "\n\nIMPORTANT: Respond with valid JSON only.";
+        // Some providers support response_format
+        if (baseUrl.includes('openai.com') || baseUrl.includes('deepseek') || baseUrl.includes('bigmodel')) {
+             body.response_format = { type: "json_object" };
         }
     }
 
     const response = await fetch(baseUrl, {
         method: 'POST',
-        headers,
+        headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${apiKey}`
+        },
         body: JSON.stringify(body)
     });
 
-    const json = await response.json();
-    
-    if (json.error) {
-        throw new Error(json.error.message || JSON.stringify(json.error));
+    if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(`Provider API Error (${response.status}): ${errText}`);
     }
 
-    const content = json.choices?.[0]?.message?.content;
-    return {
-        text: content,
-        usage: json.usage,
-        groundingMetadata: null // Most standard APIs don't return grounding metadata in standard format
-    };
+    const data = await response.json();
+    const text = data.choices?.[0]?.message?.content || "";
+    return { text, usage: data.usage || null, groundingMetadata: null };
+};
+
+const callExternalProvider = async (provider: 'openai' | 'anthropic' | 'glm' | 'custom', prompt: string, schema?: any) => {
+    const apiKey = getApiKey(provider);
+    if (!apiKey) throw new Error(`${provider.toUpperCase()} API key missing. Configure it in Settings.`);
+    
+    const model = getModelName(provider);
+
+    if (provider === 'openai') {
+        return callOpenAICompatible('https://api.openai.com/v1/chat/completions', apiKey, model, prompt, schema);
+    }
+    
+    if (provider === 'glm') {
+        // Zhipu AI GLM-4
+        return callOpenAICompatible('https://open.bigmodel.cn/api/paas/v4/chat/completions', apiKey, model, prompt, schema);
+    }
+
+    if (provider === 'custom') {
+        let baseUrl = '';
+        try {
+            const keys = JSON.parse(localStorage.getItem('xf_api_keys') || '{}');
+            baseUrl = keys.customConfig?.baseUrl || '';
+        } catch (e) {}
+        if (!baseUrl) throw new Error("Custom Base URL missing in settings.");
+        return callOpenAICompatible(baseUrl, apiKey, model, prompt, schema);
+    }
+
+    // Anthropic (Special Case due to different API structure)
+    if (provider === 'anthropic') {
+        const url = 'https://api.anthropic.com/v1/messages';
+        const body: any = {
+            model,
+            max_tokens: 1024,
+            messages: [{ role: 'user', content: prompt }]
+        };
+        if (schema) body.messages[0].content += "\n\nRespond with valid JSON.";
+
+        const response = await fetch(url, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'x-api-key': apiKey,
+                'anthropic-version': '2023-06-01',
+                'dangerously-allow-browser': 'true' // Required for client-side calls
+            },
+            body: JSON.stringify(body)
+        });
+
+        if (!response.ok) {
+            const err = await response.text();
+            throw new Error(`Anthropic Error: ${err}`);
+        }
+
+        const data = await response.json();
+        return { text: data.content[0].text, usage: data.usage || null, groundingMetadata: null };
+    }
+
+    throw new Error(`Provider ${provider} not supported.`);
 };
 
 // --- MAIN DISPATCHER ---
@@ -156,18 +195,16 @@ const generateContent = async (prompt: string, schema?: any, tools?: any) => {
     const provider = getActiveProvider();
     
     if (provider === 'mock') {
-        // Import mock service dynamically to avoid circular deps or large bundles if unused
         const { generateAdHocContent } = await import('./mockAIService');
         return { text: await generateAdHocContent('Content', prompt), usage: null, groundingMetadata: null };
     }
 
-    if (provider === 'gemini') {
-        return callGemini(prompt, schema, tools);
-    } else {
-        // For other providers, we ignore Google-specific 'tools' (like googleSearch) 
-        // as they won't work on other platforms directly.
-        return callOpenAICompatible(provider, prompt, schema);
+    if (provider === 'openai' || provider === 'anthropic' || provider === 'glm' || provider === 'custom') {
+        return callExternalProvider(provider, prompt, schema);
     }
+
+    // Default to Gemini
+    return callGemini(prompt, schema, tools);
 };
 
 // --- HELPER FUNCTIONS ---

@@ -25,34 +25,15 @@ const LiveCall: React.FC<{
     const outputAudioContextRef = useRef<AudioContext | null>(null);
     const nextStartTimeRef = useRef(0);
 
-    const getApiKey = () => {
-        // 1. Check for injected env var (rare in client-side builds unless specifically configured)
-        let key = process.env.API_KEY;
-        
-        // 2. Check Local Storage (User-configured setting for web hosts)
-        if (!key || key === 'undefined' || key === '') {
-            const storedKeys = localStorage.getItem('apiKeys');
-            if (storedKeys) {
-                try {
-                    const parsed = JSON.parse(storedKeys);
-                    key = parsed.gemini;
-                } catch (e) {
-                    console.error("Error parsing API keys from storage", e);
-                }
-            }
-        }
-        return key;
-    };
-
     const startCall = async () => {
         if (!selectedProspect) {
             addToast('Please select a prospect to practice with.', 'error');
             return;
         }
 
-        const apiKey = getApiKey();
+        const apiKey = process.env.API_KEY;
         if (!apiKey) {
-            addToast('Gemini API Key is missing. Please add it in Settings > AI Provider.', 'error');
+            addToast('Gemini API Key is missing. Please configure process.env.API_KEY.', 'error');
             return;
         }
 
@@ -64,6 +45,7 @@ const LiveCall: React.FC<{
             const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
             mediaStreamRef.current = stream;
 
+            // Direct initialization with env var strictly enforced
             const ai = new GoogleGenAI({ apiKey });
 
             const AudioContext = window.AudioContext || (window as any).webkitAudioContext;
