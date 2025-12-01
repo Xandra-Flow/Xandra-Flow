@@ -1,0 +1,7 @@
+{
+  "name": "Xandra Flow CRM",
+  "description": "An AI-powered sales engagement platform to manage prospects, campaigns, and analytics, boosting productivity with intelligent automation and insights.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}
